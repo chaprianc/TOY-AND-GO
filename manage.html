@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>ניהול המודעה שלי</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:Arial;background:#fff7ed;padding:20px;max-width:480px;margin:0 auto;text-align:center}
+.box{background:#fff;padding:28px 20px;border-radius:24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+button{display:block;width:100%;padding:16px;margin-bottom:12px;border:none;border-radius:14px;font-size:17px;cursor:pointer;font-family:inherit}
+.sold{background:#22c55e;color:#fff}
+.del{background:#ef4444;color:#fff}
+.err{background:#fef2f2;border:1px solid #ef4444;color:#991b1b;padding:12px;border-radius:12px;display:none;margin-bottom:12px}
+</style>
+</head>
+<body>
+<div class="box">
+  <h2>🧸 ניהול המודעה שלי</h2>
+  <p>זה הקישור הפרטי שקיבלת בפרסום. אל תשתף אותו.</p>
+  <div class="err" id="err"></div>
+  <div id="actions">
+    <button class="sold" id="soldBtn">✅ הצעצוע נמכר</button>
+    <button class="del" id="deleteBtn">🗑️ מחיקת המודעה</button>
+  </div>
+  <p id="done" style="display:none"></p>
+  <p><a href="index.html">לרשימת הצעצועים</a></p>
+</div>
+<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const id = params.get('id');
+const token = params.get('token');
+const errEl = document.getElementById('err');
+
+function fail(msg) {
+  errEl.textContent = '⚠️ ' + msg;
+  errEl.style.display = 'block';
+}
+function done(msg) {
+  document.getElementById('actions').style.display = 'none';
+  const d = document.getElementById('done');
+  d.textContent = msg;
+  d.style.display = 'block';
+}
+
+if (!isConfigured()) fail('האפליקציה עוד לא מחוברת ל־Supabase (config.js).');
+else if (!id || !token) fail('הקישור חסר פרטים. השתמש בקישור המלא שקיבלת בפרסום.');
+
+document.getElementById('soldBtn').addEventListener('click', async () => {
+  const { data, error } = await db.rpc('mark_toy_sold', { p_id: id, p_token: token });
+  if (error || !data) fail('לא הצלחנו לסמן כנמכר. ייתכן שהקישור שגוי או שהמודעה כבר טופלה.');
+  else done('✅ סומן כנמכר. המודעה הוסרה מהרשימה. תודה!');
+});
+
+document.getElementById('deleteBtn').addEventListener('click', async () => {
+  if (!confirm('למחוק את המודעה לצמיתות?')) return;
+  const { data, error } = await db.rpc('delete_own_toy', { p_id: id, p_token: token });
+  if (error || !data) fail('המחיקה נכשלה. ייתכן שהקישור שגוי.');
+  else done('🗑️ המודעה נמחקה.');
+});
+</script>
+</body>
+</html>
