@@ -5,62 +5,192 @@
 <title>פרסום צעצוע</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-body{font-family:Arial;background:#ecfeff;padding:20px}
-input,select,button{
-  width:100%;
-  padding:14px;
-  margin-bottom:12px;
-  border-radius:12px;
-}
-button{background:#22c55e;color:#fff;font-size:18px;border:none}
+body{font-family:Arial;background:#ecfeff;padding:20px;max-width:520px;margin:0 auto}
+input,select,button{width:100%;padding:14px;margin-bottom:12px;border-radius:12px;border:1px solid #ccc;box-sizing:border-box;font-family:inherit}
+button{background:#22c55e;color:#fff;font-size:18px;border:none;cursor:pointer}
+button:disabled{opacity:.6}
+label{font-weight:bold;display:block;margin:14px 0 6px}
+.previews{display:flex;gap:8px;flex-wrap:wrap}
+.previews img{width:96px;height:96px;object-fit:cover;border-radius:14px}
+.err{background:#fef2f2;border:1px solid #ef4444;color:#991b1b;padding:12px;border-radius:12px;display:none;margin-bottom:12px}
+.ok{background:#f0fdf4;border:1px solid #22c55e;padding:16px;border-radius:14px;display:none}
+.ok input{direction:ltr;text-align:left}
+.hint{color:#555;font-size:14px;margin:-6px 0 12px}
+.chip{display:inline-block;background:#fff;border:1px solid #f97316;color:#f97316;border-radius:999px;padding:6px 14px;margin:0 0 12px;cursor:pointer;width:auto;font-size:14px}
 </style>
 </head>
 <body>
 
 <a href="home.html">⬅ חזרה</a>
 <h2>➕ פרסום צעצוע</h2>
+<div class="err" id="err"></div>
 
 <form id="form">
-<input id="name" placeholder="שם הצעצוע" required>
-<select id="category">
-<option>בובות</option><option>רכבים</option><option>משחקי קופסה</option><option>אחר</option>
-</select>
-<input id="price" type="number" placeholder="מחיר" required>
-<input id="city" placeholder="עיר" required>
-<input id="phone" placeholder="טלפון" required>
-<input id="image" type="file" accept="image/*" required>
-<button>שליחה לאישור</button>
+  <label>📸 קודם תמונות (עד 3)</label>
+  <input id="images" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+  <div class="previews" id="previews"></div>
+  <div class="hint">המיקום (GPS) מוסר מהתמונה אוטומטית לפני ההעלאה.</div>
+
+  <label>קטגוריה</label>
+  <select id="category"></select>
+
+  <label>שם הצעצוע</label>
+  <input id="name" placeholder="למשל: לגו תחנת משטרה" maxlength="80" required>
+
+  <label>מחיר (₪)</label>
+  <input id="price" type="number" min="0" max="10000" step="1" placeholder="מחיר" required>
+  <button type="button" class="chip" id="priceHint"></button>
+
+  <label>גיל מתאים</label>
+  <select id="age"></select>
+
+  <label>מצב הצעצוע</label>
+  <select id="condition"></select>
+
+  <label>עיר</label>
+  <input id="city" placeholder="עיר" maxlength="40" required>
+
+  <label>טלפון (יוצג רק בלחיצה על WhatsApp)</label>
+  <input id="phone" type="tel" inputmode="tel" placeholder="0501234567" required>
+
+  <button id="submitBtn">שליחה לאישור</button>
 </form>
 
+<div class="ok" id="success">
+  <h3>✅ נשלח לאישור המנהל</h3>
+  <p>שמור את הקישור הפרטי הזה — איתו תוכל לסמן "נמכר" או למחוק את המודעה בלי חשבון. הוא מוצג פעם אחת בלבד:</p>
+  <input id="manageLink" readonly>
+  <button type="button" id="copyBtn">📋 העתקת הקישור</button>
+  <p><a href="index.html">לרשימת הצעצועים</a></p>
+</div>
+
 <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
 <script>
-const supabaseClient=supabase.createClient(
-  'https://zdawqdjmxtpgziggwjxa.supabase.co',
-  'YOUR_ANON_KEY'
-);
+const $ = id => document.getElementById(id);
+const errEl = $('err');
 
-form.onsubmit=async e=>{
-  e.preventDefault();
-  const f=image.files[0];
-  const fn=Date.now()+"_"+f.name;
+CATEGORIES.forEach(c => $('category').insertAdjacentHTML('beforeend',
+  '<option value="' + esc(c) + '">' + esc(c) + '</option>'));
+CONDITIONS.forEach(c => $('condition').insertAdjacentHTML('beforeend',
+  '<option value="' + esc(c) + '">' + esc(c) + '</option>'));
+AGE_RANGES.forEach((r, i) => $('age').insertAdjacentHTML('beforeend',
+  '<option value="' + i + '">גיל ' + esc(r.label) + '</option>'));
 
-  await supabaseClient.storage.from('images').upload(fn,f);
-  const {data}=supabaseClient.storage.from('images').getPublicUrl(fn);
-
-  await supabaseClient.from('toys').insert([{
-  name: name.value,
-  category: category.value,
-  price: price.value,
-  city: city.value,
-  phone: phone.value,
-  image_url: data.publicUrl,
-  status: 'pending'
-}]);
-
-
-  alert('נשלח לאישור');
-  location.href='home.html';
+function updateHint() {
+  const hint = PRICE_HINTS[$('category').value] || 40;
+  $('priceHint').textContent = '💡 מחיר מקובל לקטגוריה: ₪' + hint + ' — לחץ למילוי';
+  $('priceHint').onclick = () => { $('price').value = hint; };
 }
+$('category').addEventListener('change', updateHint);
+updateHint();
+
+$('images').addEventListener('change', () => {
+  const files = [...$('images').files].slice(0, 3);
+  $('previews').innerHTML = '';
+  files.forEach(f => {
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(f);
+    $('previews').appendChild(img);
+  });
+});
+
+function showError(msg) {
+  errEl.textContent = '⚠️ ' + msg;
+  errEl.style.display = 'block';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// קידוד מחדש דרך canvas: מסיר EXIF/GPS ומקטין את התמונה
+async function stripAndResize(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+    throw new Error('סוג קובץ לא נתמך — רק JPG, PNG או WebP');
+  if (file.size > 10 * 1024 * 1024)
+    throw new Error('התמונה גדולה מדי (מקסימום 10MB)');
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(b => b ? resolve(b) : reject(new Error('עיבוד התמונה נכשל')),
+      'image/jpeg', 0.82));
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  errEl.style.display = 'none';
+  if (!isConfigured()) { showError('האפליקציה עוד לא מחוברת ל־Supabase (config.js).'); return; }
+
+  const phone = $('phone').value.replace(/[\s-]/g, '');
+  if (!/^0\d{8,9}$/.test(phone)) { showError('מספר טלפון לא תקין. למשל: 0501234567'); return; }
+  const price = Number($('price').value);
+  if (!(price >= 0 && price <= 10000)) { showError('מחיר לא תקין (0–10,000 ₪).'); return; }
+  const files = [...$('images').files].slice(0, 3);
+  if (!files.length) { showError('צריך לפחות תמונה אחת.'); return; }
+
+  const btn = $('submitBtn');
+  btn.disabled = true;
+  btn.textContent = 'מעלה…';
+  try {
+    const urls = [];
+    for (const f of files) {
+      const blob = await stripAndResize(f);
+      const path = Date.now() + '_' + crypto.randomUUID() + '.jpg';
+      const { error: upErr } = await db.storage.from('images')
+        .upload(path, blob, { contentType: 'image/jpeg' });
+      if (upErr) throw new Error('העלאת התמונה נכשלה: ' + upErr.message);
+      urls.push(db.storage.from('images').getPublicUrl(path).data.publicUrl);
+    }
+
+    // טוקן ניהול פרטי למוכר — בשרת נשמר רק הגיבוב שלו
+    const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
+    const token = btoa(String.fromCharCode(...tokenBytes))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const tokenHash = await sha256Hex(token);
+    const age = AGE_RANGES[Number($('age').value)];
+
+    const toyId = crypto.randomUUID();
+    const { error } = await db.from('toys').insert([{
+      id: toyId,
+      name: $('name').value.trim(),
+      category: $('category').value,
+      age_min: age.min,
+      age_max: age.max,
+      condition: $('condition').value,
+      price,
+      city: $('city').value.trim(),
+      phone,
+      image_url: urls[0],
+      image_urls: urls,
+      status: 'pending',
+      manage_token_hash: tokenHash
+    }]);
+    if (error) throw new Error('שמירת המודעה נכשלה: ' + error.message);
+
+    $('form').style.display = 'none';
+    $('manageLink').value =
+      location.origin + location.pathname.replace(/add\.html$/, '') +
+      'manage.html?id=' + toyId + '&token=' + token;
+    $('success').style.display = 'block';
+  } catch (err) {
+    showError(err.message || 'משהו השתבש. נסה שוב.');
+    btn.disabled = false;
+    btn.textContent = 'שליחה לאישור';
+  }
+});
+
+$('copyBtn').addEventListener('click', async () => {
+  await navigator.clipboard.writeText($('manageLink').value);
+  $('copyBtn').textContent = '✅ הועתק';
+});
 </script>
 
 </body>

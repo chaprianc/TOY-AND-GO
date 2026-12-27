@@ -6,96 +6,79 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 body{font-family:Arial;margin:0;background:#f8fafc}
-header{
-  background:#fff;
-  padding:14px;
-  display:flex;
-  justify-content:space-between;
-  box-shadow:0 2px 8px rgba(0,0,0,.08);
-}
+header{background:#fff;padding:14px;display:flex;justify-content:space-between;box-shadow:0 2px 8px rgba(0,0,0,.08)}
 header a{text-decoration:none;font-weight:bold;color:#f97316}
-.filters{padding:12px;background:#fff}
-select{padding:10px;border-radius:10px;margin-left:8px}
-.grid{
-  padding:16px;
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(280px,1fr));
-  gap:16px;
-}
-.card{
-  background:#fff;
-  border-radius:22px;
-  overflow:hidden;
-  box-shadow:0 10px 25px rgba(0,0,0,.08);
-  transition:.2s;
-}
+.filters{padding:12px;background:#fff;display:flex;flex-wrap:wrap;gap:8px}
+select{padding:10px;border-radius:10px;border:1px solid #ddd}
+.grid{padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+.card{background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 10px 25px rgba(0,0,0,.08);transition:.2s}
 .card:active{transform:scale(.97)}
 .card img{width:100%;height:200px;object-fit:cover}
 .card-body{padding:14px}
 .price{color:#16a34a;font-size:20px;font-weight:bold}
-.btn{
-  display:block;
-  margin-top:10px;
-  padding:12px;
-  background:#f97316;
-  color:#fff;
-  text-align:center;
-  border-radius:14px;
-  text-decoration:none;
-}
+.meta{color:#555;font-size:14px;margin-top:4px}
+.btn{display:block;margin-top:10px;padding:12px;background:#f97316;color:#fff;text-align:center;border-radius:14px;text-decoration:none}
+.msg{padding:24px;text-align:center;color:#555}
 </style>
 </head>
 <body>
-
 <header>
   <a href="home.html">⬅ חזרה</a>
   <a href="add.html">➕ פרסום</a>
 </header>
-
 <div class="filters">
-  <select id="cityFilter" onchange="loadToys()">
-    <option value="">כל הערים</option>
-  </select>
+  <select id="cityFilter"><option value="">כל הערים</option></select>
+  <select id="categoryFilter"><option value="">כל הקטגוריות</option></select>
+  <select id="ageFilter"><option value="">כל הגילים</option></select>
+  <select id="conditionFilter"><option value="">כל המצבים</option></select>
 </div>
-
-<div class="grid" id="list">טוען…</div>
-
+<div class="grid" id="list"><div class="msg">טוען…</div></div>
 <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
 <script>
-const supabaseClient=supabase.createClient(
-  'https://zdawqdjmxtpgziggwjxa.supabase.co',
-  'YOUR_ANON_KEY'
-);
-
-async function loadToys(){
-  const city=cityFilter.value;
-  let q=supabaseClient.from('toys').select('*').eq('status','approved');
-  if(city) q=q.eq('city',city);
-
-  const {data}=await q;
-  list.innerHTML='';
-  const cities=new Set();
-
-  data.forEach(t=>{
-    cities.add(t.city);
-    const img=t.image_url||'https://via.placeholder.com/400x300?text=Toy';
-    list.innerHTML+=`
-      <div class="card">
-        <img src="${img}">
-        <div class="card-body">
-          <b>${t.name}</b>
-          <div class="price">₪${t.price}</div>
-          ${t.city}
-          <a class="btn" href="toy.html?id=${t.id}">לצפייה</a>
-        </div>
-      </div>`;
-  });
-
-  cityFilter.innerHTML='<option value="">כל הערים</option>';
-  cities.forEach(c=>cityFilter.innerHTML+=`<option>${c}</option>`);
+const listEl=document.getElementById('list');
+const cityFilter=document.getElementById('cityFilter');
+const categoryFilter=document.getElementById('categoryFilter');
+const ageFilter=document.getElementById('ageFilter');
+const conditionFilter=document.getElementById('conditionFilter');
+CATEGORIES.forEach(c=>categoryFilter.insertAdjacentHTML('beforeend','<option value="'+esc(c)+'">'+esc(c)+'</option>'));
+CONDITIONS.forEach(c=>conditionFilter.insertAdjacentHTML('beforeend','<option value="'+esc(c)+'">'+esc(c)+'</option>'));
+AGE_RANGES.forEach((r,i)=>ageFilter.insertAdjacentHTML('beforeend','<option value="'+i+'">גיל '+esc(r.label)+'</option>'));
+// רשימת הערים נבנית פעם אחת מכל המודעות — לא מהתוצאות המסוננות (באג שתוקן)
+async function loadCities(){
+  const {data,error}=await db.from('toys_public').select('city');
+  if(error||!data)return;
+  [...new Set(data.map(t=>t.city).filter(Boolean))].sort()
+    .forEach(c=>cityFilter.insertAdjacentHTML('beforeend','<option value="'+esc(c)+'">'+esc(c)+'</option>'));
 }
-loadToys();
+async function loadToys(){
+  // לא שולפים טלפון ברשימה — התצוגה הציבורית לא מכילה אותו
+  let q=db.from('toys_public')
+    .select('id,name,category,age_min,age_max,condition,price,city,image_url,image_urls,created_at')
+    .order('created_at',{ascending:false});
+  if(cityFilter.value)q=q.eq('city',cityFilter.value);
+  if(categoryFilter.value)q=q.eq('category',categoryFilter.value);
+  if(conditionFilter.value)q=q.eq('condition',conditionFilter.value);
+  if(ageFilter.value!==''){
+    const r=AGE_RANGES[Number(ageFilter.value)];
+    q=q.lte('age_min',r.max).gte('age_max',r.min);
+  }
+  const {data,error}=await q;
+  if(error){listEl.innerHTML='<div class="msg">⚠️ לא הצלחנו לטעון צעצועים. נסה שוב בעוד רגע.</div>';return;}
+  if(!data.length){listEl.innerHTML='<div class="msg">אין צעצועים שמתאימים לסינון הזה עדיין 🧸</div>';return;}
+  listEl.innerHTML=data.map(t=>{
+    const img=(t.image_urls&&t.image_urls[0])||t.image_url||'';
+    const meta=[t.city,t.category,ageLabel(t),t.condition].filter(Boolean).join(' · ');
+    return '<div class="card">'+(img?'<img src="'+esc(img)+'" alt="">':'')+
+      '<div class="card-body"><b>'+esc(t.name)+'</b>'+
+      '<div class="price">₪'+esc(t.price)+'</div>'+
+      '<div class="meta">'+esc(meta)+'</div>'+
+      '<a class="btn" href="toy.html?id='+encodeURIComponent(t.id)+'">לצפייה</a></div></div>';
+  }).join('');
+}
+[cityFilter,categoryFilter,ageFilter,conditionFilter].forEach(el=>el.addEventListener('change',loadToys));
+if(!isConfigured())showConfigError(listEl);else{loadCities();loadToys();}
 </script>
-
 </body>
 </html>

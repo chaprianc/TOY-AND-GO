@@ -5,46 +5,159 @@
 <title>ניהול</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-body{font-family:Arial;background:#f9fafb;padding:20px}
-.card{background:#fff;padding:16px;margin-bottom:12px;border-radius:14px}
-button{padding:8px 12px;border:none;border-radius:8px}
+body{font-family:Arial;background:#f9fafb;padding:20px;max-width:720px;margin:0 auto}
+.card{background:#fff;padding:16px;margin-bottom:12px;border-radius:14px;display:flex;gap:14px;align-items:center}
+.card img{width:72px;height:72px;object-fit:cover;border-radius:12px}
+.card .grow{flex:1}
+.meta{color:#555;font-size:14px}
+button{padding:8px 14px;border:none;border-radius:8px;cursor:pointer;font-family:inherit}
 .ok{background:#22c55e;color:#fff}
 .del{background:#ef4444;color:#fff}
+.ghost{background:#e5e7eb}
+input{width:100%;padding:14px;margin-bottom:12px;border-radius:12px;border:1px solid #ccc;box-sizing:border-box}
+.err{background:#fef2f2;border:1px solid #ef4444;color:#991b1b;padding:12px;border-radius:12px;display:none;margin-bottom:12px}
+h3{margin-top:28px}
 </style>
 </head>
 <body>
 
 <h2>🔐 ניהול מודעות</h2>
-<div id="list">טוען…</div>
+<div class="err" id="err"></div>
+
+<form id="loginForm" style="display:none">
+  <p>כניסת מנהל בלבד.</p>
+  <input id="email" type="email" placeholder="מייל מנהל" required>
+  <input id="password" type="password" placeholder="סיסמה" required>
+  <button class="ok" style="width:100%;padding:14px">כניסה</button>
+</form>
+
+<div id="panel" style="display:none">
+  <button class="ghost" id="logoutBtn">יציאה</button>
+  <h3>ממתינות לאישור</h3>
+  <div id="pending">טוען…</div>
+  <h3>🚩 דיווחים פתוחים</h3>
+  <div id="reports">טוען…</div>
+  <h3>כל המודעות</h3>
+  <div id="all">טוען…</div>
+</div>
 
 <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
 <script>
-const supabaseClient=supabase.createClient(
-  'https://zdawqdjmxtpgziggwjxa.supabase.co',
-  'YOUR_ANON_KEY'
-);
+const $ = id => document.getElementById(id);
+const errEl = $('err');
+const STATUS_HE = { pending: 'ממתינה', approved: 'מאושרת', sold: 'נמכרה', rejected: 'נדחתה' };
 
-async function load(){
-  const {data}=await supabaseClient.from('toys').select('*');
-  list.innerHTML='';
-  data.forEach(t=>{
-    list.innerHTML+=`
-      <div class="card">
-        ${t.name} – ${t.status}
-        <button class="ok" onclick="approve(${t.id})">✔</button>
-        <button class="del" onclick="remove(${t.id})">❌</button>
-      </div>`;
+function showError(msg) {
+  errEl.textContent = '⚠️ ' + msg;
+  errEl.style.display = 'block';
+}
+
+async function init() {
+  if (!isConfigured()) { showConfigError(document.body); return; }
+  const { data } = await db.auth.getSession();
+  if (data.session) showPanel();
+  else $('loginForm').style.display = 'block';
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  errEl.style.display = 'none';
+  const { error } = await db.auth.signInWithPassword({
+    email: $('email').value.trim(),
+    password: $('password').value
   });
-}
-async function approve(id){
-  await supabaseClient.from('toys').update({status:'approved'}).eq('id',id);
+  if (error) { showError('כניסה נכשלה: ' + error.message); return; }
+  showPanel();
+});
+
+$('logoutBtn').addEventListener('click', async () => {
+  await db.auth.signOut();
+  location.reload();
+});
+
+function showPanel() {
+  $('loginForm').style.display = 'none';
+  $('panel').style.display = 'block';
   load();
 }
-async function remove(id){
-  await supabaseClient.from('toys').delete().eq('id',id);
+
+function toyCard(t, actions) {
+  const img = (t.image_urls && t.image_urls[0]) || t.image_url || '';
+  const meta = [t.city, t.category, ageLabel(t), t.condition,
+    '₪' + t.price, t.phone, STATUS_HE[t.status] || t.status]
+    .filter(Boolean).join(' · ');
+  return '<div class="card">' +
+    (img ? '<img src="' + esc(img) + '" alt="">' : '') +
+    '<div class="grow"><b>' + esc(t.name) + '</b>' +
+    '<div class="meta">' + esc(meta) + '</div></div>' +
+    '<div>' + actions + '</div></div>';
+}
+
+async function load() {
+  const { data: toys, error } = await db.from('toys')
+    .select('id,name,category,age_min,age_max,condition,price,city,phone,image_url,image_urls,status,created_at,expires_at')
+    .order('created_at', { ascending: false });
+  if (error) {
+    showError('טעינת המודעות נכשלה. ודא שהמייל שלך בטבלת admin_users. (' + error.message + ')');
+    return;
+  }
+  const pending = toys.filter(t => t.status === 'pending');
+  $('pending').innerHTML = pending.length ? pending.map(t => toyCard(t,
+    '<button class="ok" data-approve="' + esc(t.id) + '">✔ אישור</button> ' +
+    '<button class="del" data-delete="' + esc(t.id) + '">❌ מחיקה</button>')).join('')
+    : '<p>אין מודעות ממתינות 🎉</p>';
+  $('all').innerHTML = toys.length ? toys.map(t => toyCard(t,
+    '<button class="del" data-delete="' + esc(t.id) + '">❌</button>')).join('')
+    : '<p>אין מודעות.</p>';
+
+  const { data: reports, error: repErr } = await db.from('reports')
+    .select('id,toy_id,reason,created_at')
+    .eq('resolved', false)
+    .order('created_at', { ascending: false });
+  if (repErr) { $('reports').textContent = 'טעינת דיווחים נכשלה.'; }
+  else {
+    $('reports').innerHTML = reports.length ? reports.map(r => {
+      const t = toys.find(x => x.id === r.toy_id);
+      return '<div class="card"><div class="grow"><b>' +
+        esc(t ? t.name : '(מודעה נמחקה)') + '</b>' +
+        '<div class="meta">' + esc(r.reason) + '</div></div>' +
+        (t ? '<button class="del" data-delete="' + esc(t.id) + '">מחיקת מודעה</button> ' : '') +
+        '<button class="ghost" data-resolve="' + esc(r.id) + '">טופל</button></div>';
+    }).join('') : '<p>אין דיווחים פתוחים 🎉</p>';
+  }
+
+  document.querySelectorAll('[data-approve]').forEach(b =>
+    b.addEventListener('click', () => approve(b.dataset.approve)));
+  document.querySelectorAll('[data-delete]').forEach(b =>
+    b.addEventListener('click', () => removeToy(b.dataset.delete)));
+  document.querySelectorAll('[data-resolve]').forEach(b =>
+    b.addEventListener('click', () => resolveReport(b.dataset.resolve)));
+}
+
+async function approve(id) {
+  const { error } = await db.from('toys')
+    .update({ status: 'approved', approved_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) showError('האישור נכשל: ' + error.message);
   load();
 }
-load();
+
+async function removeToy(id) {
+  if (!confirm('למחוק את המודעה לצמיתות?')) return;
+  const { error } = await db.from('toys').delete().eq('id', id);
+  if (error) showError('המחיקה נכשלה: ' + error.message);
+  load();
+}
+
+async function resolveReport(id) {
+  const { error } = await db.from('reports').update({ resolved: true }).eq('id', id);
+  if (error) showError('עדכון הדיווח נכשל: ' + error.message);
+  load();
+}
+
+init();
 </script>
 
 </body>

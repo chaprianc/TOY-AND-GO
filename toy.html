@@ -7,56 +7,96 @@
 <style>
 body{font-family:Arial;margin:0;background:#f8fafc}
 header{background:#fff;padding:14px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+header a{text-decoration:none;font-weight:bold;color:#f97316}
 .hero img{width:100%;height:260px;object-fit:cover}
-.card{
-  background:#fff;
-  margin:-40px 16px 16px;
-  padding:20px;
-  border-radius:24px;
-  box-shadow:0 10px 30px rgba(0,0,0,.1);
-}
+.thumbs{display:flex;gap:8px;padding:10px 16px}
+.thumbs img{width:64px;height:64px;object-fit:cover;border-radius:12px;cursor:pointer}
+.card{background:#fff;margin:-40px 16px 16px;padding:20px;border-radius:24px;box-shadow:0 10px 30px rgba(0,0,0,.1)}
 .price{font-size:28px;color:#16a34a;font-weight:bold}
-.btn{
-  display:block;
-  margin-top:20px;
-  padding:18px;
-  background:#25d366;
-  color:#fff;
-  text-align:center;
-  border-radius:18px;
-  text-decoration:none;
-  font-size:20px;
-}
+.meta{color:#555;margin-top:6px}
+.btn{display:block;margin-top:20px;padding:18px;background:#25d366;color:#fff;text-align:center;border-radius:18px;text-decoration:none;font-size:20px;border:none;width:100%;cursor:pointer;font-family:inherit}
+.report{display:block;margin:14px auto 24px;background:none;border:none;color:#999;cursor:pointer;font-size:14px}
+.err{background:#fef2f2;border:1px solid #ef4444;color:#991b1b;padding:12px;border-radius:12px;margin-top:14px;display:none}
 </style>
 </head>
 <body>
 
 <header><a href="index.html">⬅ חזרה</a></header>
-<div class="hero"><img id="img"></div>
+<div class="hero"><img id="img" alt=""></div>
+<div class="thumbs" id="thumbs"></div>
 <div class="card" id="content">טוען…</div>
 
 <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
 <script>
-const supabaseClient=supabase.createClient(
-  'https://zdawqdjmxtpgziggwjxa.supabase.co',
-  'YOUR_ANON_KEY'
-);
+const id = new URLSearchParams(location.search).get('id');
+const contentEl = document.getElementById('content');
+const imgEl = document.getElementById('img');
+let toy = null;
 
-const id=new URLSearchParams(location.search).get('id');
+async function load() {
+  // רק מודעות מאושרות ולא פגות — התצוגה הציבורית מסננת את השאר
+  const { data, error } = await db.from('toys_public')
+    .select('id,name,category,age_min,age_max,condition,price,city,image_url,image_urls')
+    .eq('id', id).maybeSingle();
+  if (error) {
+    contentEl.textContent = '⚠️ לא הצלחנו לטעון את המודעה. נסה שוב.';
+    return;
+  }
+  if (!data) {
+    contentEl.textContent = 'המודעה לא נמצאה, נמכרה או פגה 🧸';
+    return;
+  }
+  toy = data;
+  const imgs = (data.image_urls && data.image_urls.length)
+    ? data.image_urls : (data.image_url ? [data.image_url] : []);
+  if (imgs.length) imgEl.src = imgs[0];
+  document.getElementById('thumbs').innerHTML = imgs.map(u =>
+    '<img src="' + esc(u) + '" alt="">').join('');
+  document.querySelectorAll('#thumbs img').forEach(el =>
+    el.addEventListener('click', () => { imgEl.src = el.src; }));
 
-async function load(){
-  const {data}=await supabaseClient.from('toys').select('*').eq('id',id).single();
-  img.src=data.image_url||'https://via.placeholder.com/600x400?text=Toy';
-  const phone=data.phone.replace(/^0/,'');
-  content.innerHTML=`
-    <h2>${data.name}</h2>
-    <div class="price">₪${data.price}</div>
-    ${data.city}
-    <a class="btn" href="https://wa.me/972${phone}?text=שלום ראיתי את ${data.name}" target="_blank">
-      💬 WhatsApp
-    </a>`;
+  const meta = [data.city, data.category, ageLabel(data), data.condition]
+    .filter(Boolean).join(' · ');
+  contentEl.innerHTML =
+    '<h2>' + esc(data.name) + '</h2>' +
+    '<div class="price">₪' + esc(data.price) + '</div>' +
+    '<div class="meta">' + esc(meta) + '</div>' +
+    // הטלפון לא נטען עם הדף. הוא נחשף רק בלחיצה על הכפתור.
+    '<button class="btn" id="waBtn">💬 WhatsApp למוכר</button>' +
+    '<div class="err" id="err"></div>' +
+    '<button class="report" id="reportBtn">🚩 דיווח על המודעה</button>';
+
+  document.getElementById('waBtn').addEventListener('click', contactSeller);
+  document.getElementById('reportBtn').addEventListener('click', reportToy);
 }
-load();
+
+async function contactSeller() {
+  const errEl = document.getElementById('err');
+  const { data: phone, error } = await db.rpc('get_toy_phone', { p_id: toy.id });
+  if (error || !phone) {
+    errEl.textContent = 'לא הצלחנו לקבל את מספר המוכר. ייתכן שהמודעה נמכרה.';
+    errEl.style.display = 'block';
+    return;
+  }
+  const intl = '972' + String(phone).replace(/^0/, '');
+  const text = encodeURIComponent('שלום, ראיתי את "' + toy.name + '" באפליקציית הצעצועים. עדיין זמין?');
+  window.open('https://wa.me/' + intl + '?text=' + text, '_blank');
+}
+
+async function reportToy() {
+  const reasons = ['תמונה לא מתאימה', 'מחיר או פרטים שגויים', 'הצעצוע כבר נמכר', 'חשד להונאה', 'אחר'];
+  const choice = prompt('מה הבעיה במודעה?\n' +
+    reasons.map((r, i) => (i + 1) + '. ' + r).join('\n') + '\nהקלד מספר:');
+  const reason = reasons[Number(choice) - 1];
+  if (!reason) return;
+  const { error } = await db.from('reports').insert([{ toy_id: toy.id, reason }]);
+  alert(error ? 'הדיווח נכשל, נסה שוב.' : 'תודה, הדיווח נשלח למנהל 🙏');
+}
+
+if (!isConfigured()) showConfigError(contentEl);
+else load();
 </script>
 
 </body>
